@@ -1,0 +1,8 @@
+{
+  "_note": "Annotated by visual inspection of the photographs. Lists the parts (stencil values) that are NOT correctly installed at their nominal location; every other verifiable part is expected to be present.",
+  "data/BG_00": {"absent": [], "note": "reference photo, fully assembled"},
+  "data/BG_00_TestImage": {"absent": [10, 24], "note": "top-right washer and bolt removed"},
+  "data/BG_00_TestImage2": {"absent": [10, 24], "note": "top-right washer+bolt re-pasted rotated and shifted, degraded; not at nominal pose"},
+  "data/BG_00_TestImage3": {"absent": [25], "note": "top-left bolt head obliterated, washer still in place"},
+  "data_TestCase2/BG_00": {"absent": [30, 31], "note": "upper two plate bolts missing, holes visible"}
+}

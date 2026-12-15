@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CAD-to-Real Assembly Verification: Solution Overview</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Liberation Sans", "Helvetica Neue", Arial, sans-serif; color: #1d232b; font-size: 10.2pt; line-height: 1.45; margin: 0; }
+  h1 { font-size: 22pt; margin: 0 0 4px; letter-spacing: -0.3px; }
+  h2 { font-size: 14.5pt; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #1d232b; }
+  h3 { font-size: 11.5pt; margin: 14px 0 6px; color: #23415e; break-after: avoid; }
+  h2 { break-after: avoid; }
+  p { margin: 5px 0 7px; }
+  .sub { color: #5a6470; font-size: 10.5pt; margin-bottom: 14px; }
+  .lead { font-size: 10.8pt; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 10px; font-size: 9.2pt; }
+  th, td { border: 1px solid #d5dae0; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #eef1f4; }
+  ul { margin: 4px 0 8px 18px; padding: 0; } li { margin: 2px 0; }
+  .fig { margin: 8px 0 4px; text-align: center; }
+  .fig img { width: 84%; border: 1px solid #dde2e7; }
+  .cap { font-size: 8.8pt; color: #5a6470; text-align: center; margin-bottom: 10px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pb { break-before: page; }
+  .avoid { break-inside: avoid; }
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+  .kpi div { border: 1px solid #d5dae0; border-radius: 6px; padding: 7px 9px; }
+  .kpi b { display: block; font-size: 16pt; color: #23415e; }
+  .kpi span { font-size: 8.6pt; color: #5a6470; }
+  code { font-family: "Liberation Mono", monospace; font-size: 9pt; background: #f2f4f6; padding: 0 3px; border-radius: 3px; }
+  .ok { color: #1f8a3b; font-weight: bold; }
+  /* pipeline diagrams */
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 8px 0 6px; }
+  .flow .box { flex: 1; border: 1.5px solid #23415e; border-radius: 6px; padding: 6px 6px; font-size: 8.5pt; background: #f6f9fc; text-align: center; }
+  .flow .box b { display: block; font-size: 9pt; margin-bottom: 2px; color: #23415e; }
+  .flow .arr { width: 16px; display: flex; align-items: center; justify-content: center; color: #23415e; font-weight: bold; }
+  .lane { border: 1px dashed #9aa6b2; border-radius: 8px; padding: 6px 8px 8px; margin: 8px 0; }
+  .lane .title { font-size: 8.6pt; font-weight: bold; color: #5a6470; text-transform: uppercase; letter-spacing: 0.6px; }
+  .box.new { background: #fff7ea; border-color: #c27a12; } .box.new b { color: #a3630a; }
+  .box.ps1 { background: #ecf7ee; border-color: #2c8a45; } .box.ps1 b { color: #1f7a3a; }
+  .legend { font-size: 8.4pt; color: #5a6470; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }
+  .refs { font-size: 8.6pt; } .refs li { margin: 1px 0; }
+</style>
+</head>
+<body>
+
+<h1>CAD-to-Real Assembly Verification</h1>
+<div class="sub">Problem Statement 1: part presence (working prototype) &nbsp;·&nbsp; Problem Statement 2: position and dimension verification (architecture)</div>
+
+<p class="lead">Each inspection case provides a photograph of a physical assembly, a render of its CAD model from approximately the same
+viewpoint, a stencil mask of the render (one pixel value per part), and a JSON list mapping stencil values to part names.
+The prototype decides, for every listed part, whether it is present in the real assembly. It highlights present parts on
+both images and absent parts on the real image. The second half of this document describes how the same system extends to
+checking that present parts sit at the correct location and have the correct dimensions.</p>
+
+<div class="kpi">
+  <div><b>64 / 64</b><span>verifiable part decisions correct on the provided photos</span></div>
+  <div><b>0 / 0</b><span>false alarms / missed parts</span></div>
+  <div><b>16 / 16</b><span>perturbed re-runs (exposure, blur+JPEG, ½ res, pose) unchanged</span></div>
+  <div><b>0</b><span>training images required: CAD render + generic backbone</span></div>
+</div>
+
+<h2>1. Problem Statement 1: part presence</h2>
+
+<h3>1.1 Why a direct comparison does not work</h3>
+<ul>
+  <li><b>Domain gap.</b> The render (dark-blue paint, black fasteners, black background) and the photo (grey paint, zinc-plated bolts, cluttered background) share geometry, not appearance.</li>
+  <li><b>No golden image.</b> There is no photo of a known-good assembly, so the CAD is the only reference.</li>
+  <li><b>Residual misalignment.</b> The viewpoints are close but not identical; the 3D box leaves parallax after a planar alignment. Real bolts are rotated differently from the CAD and carry stamped markings.</li>
+  <li><b>Noisy stencil.</b> The stencil is anti-aliased: boundary pixels take intermediate values that collide with other part IDs, producing 1-px ghost parts.</li>
+  <li><b>Occlusion.</b> Most listed parts are hidden from the given viewpoint: only 14 of 32 parts in TestCase1 and 8 of 32 in TestCase2 are visible enough to judge.</li>
+</ul>
+
+<h3>1.2 Pipeline</h3>
+<div class="flow avoid">
+  <div class="box"><b>Stencil cleaning</b>opening + component filter removes anti-aliasing debris</div><div class="arr">›</div>
+  <div class="box"><b>Visibility gate</b>&lt; 0.01 % of image visible → NOT VERIFIABLE</div><div class="arr">›</div>
+  <div class="box"><b>Registration</b>coarse-to-fine ECC homography on contrast-normalised edges</div><div class="arr">›</div>
+  <div class="box"><b>Features</b>DINOv2 ViT-S/14 patch grid on CAD and photo crops per part</div><div class="arr">›</div>
+  <div class="box"><b>Evidence</b>CAD agreement · relative contrast · peer consistency</div><div class="arr">›</div>
+  <div class="box"><b>Decision</b>present / absent / misplaced / uncertain</div>
+</div>
+
+<h3>1.3 Evidence and decision</h3>
+<table class="avoid">
+  <tr><th style="width:19%">Cue</th><th style="width:43%">Definition</th><th>Why it is robust</th></tr>
+  <tr><td><b>CAD agreement</b></td><td>Cosine similarity of DINOv2 descriptors of the part region in the photo and in the render.</td><td>Cross-domain, so the absolute level varies by part type, but it is directly comparable between instances of the same type.</td></tr>
+  <tr><td><b>Relative contrast</b></td><td>(distance of the part to its surroundings in the photo) ÷ (the same distance in the render).</td><td>Each comparison stays within one domain. A removed part blends into its host surface and the ratio drops.</td></tr>
+  <tr><td><b>Peer consistency</b></td><td>Repeated parts of one type (name without instance suffix, similar CAD look) are clustered by their photo descriptors.</td><td>Photo-vs-photo comparison, so no domain gap at all. Fasteners, the most common missing parts, are almost always repeated.</td></tr>
+</table>
+<ul>
+  <li><b>Peer groups.</b> The cluster that agrees best with the CAD is the reference, and its members are <b>present</b>. For each outlier, a dense similarity search around its expected location looks for a displaced copy (<b>misplaced</b>). If none is found, the outlier is <b>absent</b> when it is unlike its peers or agrees less with the CAD, and <b>uncertain</b> otherwise.</li>
+  <li><b>Unique parts</b> (housing, cover plate, inner nut) use a conservative absolute rule on CAD agreement and relative contrast, with an uncertain band.</li>
+  <li><b>Explainability.</b> Every decision is written to <code>results.json</code>/<code>results.csv</code> with its scores and a readable reason, and drawn on the overlays.</li>
+</ul>
+
+<h3>1.4 Results</h3>
+<table class="avoid">
+  <tr><th>Photo</th><th>Change made to the assembly</th><th>Flagged by the prototype</th><th></th></tr>
+  <tr><td>TC1 <code>BG_00</code></td><td>none (reference)</td><td>none; 14/14 verifiable parts present</td><td class="ok">✓</td></tr>
+  <tr><td>TC1 <code>TestImage</code></td><td>top-right washer and bolt removed</td><td>10 large_washer_1, 24 hex bolt head: absent</td><td class="ok">✓</td></tr>
+  <tr><td>TC1 <code>TestImage2</code></td><td>top-right fastener re-pasted rotated, shifted and degraded</td><td>10, 24: absent at nominal pose (best displaced match 0.59/0.53 vs 0.85 typical)</td><td class="ok">✓</td></tr>
+  <tr><td>TC1 <code>TestImage3</code></td><td>top-left bolt head defaced, washer intact</td><td>25 hex bolt head absent; washer 7 still present</td><td class="ok">✓</td></tr>
+  <tr><td>TC2 <code>BG_00</code></td><td>upper two cover-plate bolts missing</td><td>30 Bolts_M8_2, 31 Bolts_M8_1: absent</td><td class="ok">✓</td></tr>
+</table>
+<p>The classes are well separated. Within peer groups, every present instance has peer similarity ≥ 0.76, while every flagged instance has ≤ 0.62 (clean removals 0.40–0.45). The decisions are unchanged under darker exposure, blur plus heavy JPEG compression, half resolution, and a 3° / 2 % / 40 px change of camera pose.</p>
+
+<div class="fig"><img src="images/tc1_test1_absent_parts.jpg"></div>
+<div class="cap">Requirement 2, TestCase1 Test 1: absent parts in red on the real photo (right) and where they belong on the CAD (left).</div>
+<div class="fig"><img src="images/tc1_test1_present_parts.jpg"></div>
+<div class="cap">Requirement 1, the same photo: parts verified present in green, on the CAD and on the real image.</div>
+
+<div class="two avoid">
+  <div><img src="images/tc2_absent_parts.jpg" style="width:100%;border:1px solid #dde2e7"><div class="cap">TestCase2: two missing cover-plate bolts.</div></div>
+  <div><img src="images/tc1_test3_absent_parts.jpg" style="width:100%;border:1px solid #dde2e7"><div class="cap">Test 3: defaced bolt head flagged, washer kept.</div></div>
+</div>
+
+<h3>1.5 Limitations</h3>
+<ul>
+  <li>Thresholds were set on five photos of two assemblies. The margins are wide, but a production deployment needs calibration on a labelled set; synthetic variants rendered from the CAD with parts removed or shifted are a cheap source.</li>
+  <li>Single view: hidden parts are reported as not verifiable rather than guessed. Planar registration leaves parallax on deep objects.</li>
+  <li>Peer consistency cannot detect a wrong part that looks identical (e.g. M8 instead of M10). That requires the dimension checks of Problem Statement 2.</li>
+</ul>
+
+<h2>2. Problem Statement 2: position and dimension verification</h2>
+
+<p>Presence can be decided in image space. Position and dimension checks need <b>metric</b> answers in the
+assembly's coordinate frame: "bolt 24 is 1.8 mm right of its hole axis", "washer 7 is Ø24 mm, nominal Ø30 mm".
+This requires a calibrated camera, a 6-DoF pose of the assembly instead of a 2D homography, and a CAD that is re-rendered at
+that pose so every expected pixel has a known 3D point.</p>
+
+<div class="avoid">
+<div class="lane"><div class="title">Offline: once per product / CAD revision</div>
+  <div class="flow">
+    <div class="box new"><b>CAD assembly</b>STEP / glTF + BOM</div><div class="arr">›</div>
+    <div class="box new"><b>Part knowledge base</b>IDs, nominal poses, symmetry, key dimensions, tolerances (PMI)</div><div class="arr">›</div>
+    <div class="box new"><b>Renderer</b>mask · depth · normals · edges at any pose</div><div class="arr">›</div>
+    <div class="box new"><b>Synthetic variants</b>missing / shifted / rotated / wrong size</div><div class="arr">›</div>
+    <div class="box new"><b>Calibration</b>model training and threshold setting</div>
+  </div>
+</div>
+<div class="lane"><div class="title">Online: per inspection</div>
+  <div class="flow">
+    <div class="box new"><b>Acquisition</b>calibrated RGB (+ depth), 1..N planned views</div><div class="arr">›</div>
+    <div class="box new"><b>Global 6-DoF pose</b>template retrieval → render-and-compare / PnP refine</div><div class="arr">›</div>
+    <div class="box new"><b>Expected scene</b>re-render CAD at the measured pose (no parallax)</div><div class="arr">›</div>
+    <div class="box ps1"><b>Presence</b>PS1 module</div>
+  </div>
+  <div class="flow">
+    <div class="box new"><b>Part segmentation</b>CAD-prompted (SAM 2) or synthetic-trained detector</div><div class="arr">›</div>
+    <div class="box new"><b>Local pose + dimensions</b>silhouette / edge fit (2D) · ICP + primitive fit (3D)</div><div class="arr">›</div>
+    <div class="box new"><b>Deviation</b>ΔT in assembly frame, symmetry-aware, with uncertainty</div><div class="arr">›</div>
+    <div class="box new"><b>Decision</b>PASS / FAIL / REVIEW with guard bands</div><div class="arr">›</div>
+    <div class="box new"><b>Report + data loop</b>overlays, heat maps, operator feedback</div>
+  </div>
+</div>
+<div class="legend"><i style="background:#ecf7ee;border:1px solid #2c8a45"></i>exists in the prototype <i style="background:#fff7ea;border:1px solid #c27a12"></i>new for PS2</div>
+</div>
+
+<h3>2.1 Key components</h3>
+<table>
+  <tr><th style="width:21%">Component</th><th>Approach</th></tr>
+  <tr><td><b>Part knowledge base</b></td><td>Parsed from the CAD assembly tree. Each instance carries its stencil ID, type, nominal 4×4 pose, mating feature (hole axis, contact plane), symmetry group (C6 hex head, SO(2) washer) and key dimensions with tolerances (from PMI/GD&amp;T, or a per-type table).</td></tr>
+  <tr><td><b>Acquisition</b></td><td>Fixed cell with ChArUco-calibrated camera. In TestCase1 a large washer spans about 280 px; for an M10 washer (Ø30 mm) that is ≈0.1 mm/px, enough for ±0.3 mm position checks with sub-pixel edge fitting. Add depth (structured light) for dimension checks. Views are planned from the CAD so every part passes the visibility gate in at least one view.</td></tr>
+  <tr><td><b>Global pose</b></td><td>Coarse pose by template retrieval on DINOv2 descriptors or a model-based novel-object estimator (FoundationPose for RGB-D; GigaPose / MegaPose for RGB). Then render-and-compare refinement: dense photo↔render matches lifted to 3D with the rendered depth, PnP + RANSAC, then edge/silhouette polishing. A quality gate (reprojection error, silhouette IoU) triggers re-capture instead of a bad measurement.</td></tr>
+  <tr><td><b>Local pose</b></td><td>Per present part, starting from its nominal pose and constrained to its physical degrees of freedom. In 2D: similarity fit (tx, ty, θ, s) of the rendered silhouette/edges to the observed ones, back-projected to mm with the depth of the mating surface. In 3D: ICP of the part model.</td></tr>
+  <tr><td><b>Dimensions</b></td><td>Fit primitives to key features (circle for washer Ø, across-flats for hex heads, cylinder/plane in 3D), plus a CMM-style per-point deviation map against the CAD surface. A wrong variant (M8 vs M10) is detected by matching measured dimensions against the variant catalogue.</td></tr>
+  <tr><td><b>Decision</b></td><td>ΔT = T<sub>nominal</sub><sup>−1</sup>·T<sub>measured</sub>, with orientation error taken modulo the symmetry group. Uncertainty U is propagated from calibration, pose covariance and edge/depth noise. PASS if |dev|+U ≤ tol, FAIL if |dev|−U &gt; tol, otherwise REVIEW (ISO 14253-1 guard bands). Repeatability is validated with Gauge R&amp;R.</td></tr>
+</table>
+
+<h3 class="avoid">2.2 Phased delivery</h3>
+<table class="avoid">
+  <tr><th style="width:20%">Phase</th><th style="width:30%">Needs</th><th>Delivers</th></tr>
+  <tr><td><b>1. 2D deviation</b></td><td>Current inputs + one known reference dimension per face</td><td>Per-part offset in mm (scale from a known CAD dimension on the same plane), in-plane rotation, apparent scale; MISPLACED and WRONG-SIZE flags. Extends the prototype's registration, peer groups and displacement search.</td></tr>
+  <tr><td><b>2. Calibrated 6-DoF</b></td><td>Calibrated camera, CAD geometry, renderer in the loop</td><td>Parallax-free expected masks; 6-DoF deviation per part in mm/degrees with uncertainty.</td></tr>
+  <tr><td><b>3. Metrology grade</b></td><td>Depth or multi-view, tolerances from PMI</td><td>Dimension checks, deviation heat maps, guard-banded PASS/FAIL validated by Gauge R&amp;R.</td></tr>
+</table>
+
+<h3 class="avoid">2.3 Main risks</h3>
+<table class="avoid">
+  <tr><th style="width:38%">Risk</th><th>Mitigation</th></tr>
+  <tr><td>Texture-less painted surfaces weaken RGB pose</td><td>Edge/silhouette costs; depth sensor in phase 3</td></tr>
+  <tr><td>Specular fasteners</td><td>Diffuse cell lighting, polariser, multi-exposure capture</td></tr>
+  <tr><td>Occlusion by parts or fixtures</td><td>CAD-based view planning; NOT VERIFIABLE instead of guessing</td></tr>
+  <tr><td>Cosmetic CAD vs. as-built differences</td><td>Compare structure, not colour; symmetry-aware metrics; peer comparison within the photo</td></tr>
+  <tr><td>Threshold drift across products</td><td>Per-type calibration on synthetic variants plus a small real set; monitor the REVIEW rate</td></tr>
+</table>
+
+<h3>References</h3>
+<ol class="refs">
+  <li>Wen et al., FoundationPose: Unified 6D Pose Estimation and Tracking of Novel Objects, CVPR 2024. arXiv:2312.08344</li>
+  <li>Nguyen et al., GigaPose: Fast and Robust Novel Object Pose Estimation via One Correspondence, CVPR 2024. arXiv:2311.14155</li>
+  <li>Labbé et al., MegaPose: 6D Pose Estimation of Novel Objects via Render &amp; Compare, CoRL 2022.</li>
+  <li>Lin et al., SAM-6D: Segment Anything Model Meets Zero-Shot 6D Object Pose Estimation, CVPR 2024; BOP Challenge 2024 report, arXiv:2504.02812</li>
+  <li>Ravi et al., SAM 2: Segment Anything in Images and Videos, 2024.</li>
+  <li>A Synthetic Data Pipeline for Supporting Manufacturing SMEs in Visual Assembly Control, 2025. arXiv:2509.13089</li>
+  <li>Fully-Synthetic Training for Visual Quality Inspection in Automotive Production, 2025. arXiv:2503.09354</li>
+  <li>Damm et al., AnomalyDINO: Boosting Patch-based Few-shot Anomaly Detection with DINOv2, WACV 2025. arXiv:2405.14529</li>
+  <li>Oquab et al., DINOv2: Learning Robust Visual Features without Supervision, TMLR 2024.</li>
+  <li>Evangelidis &amp; Psarakis, Parametric Image Alignment Using Enhanced Correlation Coefficient Maximization, IEEE TPAMI 2008.</li>
+  <li>ISO 14253-1, Decision rules for verifying conformity or nonconformity with specifications.</li>
+</ol>
+
+</body>
+</html>
